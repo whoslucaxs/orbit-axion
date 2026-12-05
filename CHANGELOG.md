@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.13 — pastas de ações radiais — 2026-12-04
+
+- Pastas abrem ao passar o cursor ou clicar, com a opção de exigir clique.
+- Ações aparecem em um arco externo que acompanha a posição da pasta e se ajusta perto das bordas do monitor.
+- Até oito ações por pasta, editáveis pelo menu vinculado, com espaçamento adaptável entre os botões.
+
 ## 0.2.12 — submenu por clique — 2026-11-23
 
 - Cada ação de submenu pode exigir clique ou Enter para abrir, sem transição ao passar o cursor ou soltar o acionamento.
