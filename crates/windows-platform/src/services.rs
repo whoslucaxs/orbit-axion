@@ -7,27 +7,45 @@ use windows::{
     },
     core::w,
 };
-pub struct Instance(HANDLE);
+pub struct Instance {
+    mutex: HANDLE,
+    open_editor: HANDLE,
+}
 impl Instance {
-    pub fn acquire() -> Result<Option<Self>> {
+    pub fn acquire(request_editor: bool) -> Result<Option<Self>> {
         unsafe {
-            let h = CreateMutexW(None, false, w!("Local\\OrbitAxion.SingleInstance"))?;
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                let _ = CloseHandle(h);
-                if let Ok(window) = FindWindowW(None, w!("Orbit Axion")) {
-                    let _ = ShowWindow(window, SW_RESTORE);
-                    let _ = SetForegroundWindow(window);
+            // Create the event first so a second launch can signal even during startup.
+            let open_editor = CreateEventW(None, false, false, w!("Local\\OrbitAxion.OpenEditor"))?;
+            let mutex = CreateMutexW(None, false, w!("Local\\OrbitAxion.SingleInstance"));
+            let already_running = GetLastError() == ERROR_ALREADY_EXISTS;
+            let mutex = match mutex {
+                Ok(mutex) => mutex,
+                Err(err) => {
+                    let _ = CloseHandle(open_editor);
+                    return Err(err);
                 }
-                return Ok(None);
+            };
+            let instance = Self { mutex, open_editor };
+            if already_running {
+                if request_editor {
+                    SetEvent(instance.open_editor)?;
+                }
+                Ok(None)
+            } else {
+                Ok(Some(instance))
             }
-            Ok(Some(Self(h)))
         }
+    }
+
+    pub fn take_editor_request(&self) -> bool {
+        unsafe { WaitForSingleObject(self.open_editor, 0) == WAIT_OBJECT_0 }
     }
 }
 impl Drop for Instance {
     fn drop(&mut self) {
         unsafe {
-            let _ = CloseHandle(self.0);
+            let _ = CloseHandle(self.mutex);
+            let _ = CloseHandle(self.open_editor);
         }
     }
 }

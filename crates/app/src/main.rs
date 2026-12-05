@@ -1177,10 +1177,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_enabled = args.iter().any(|a| a == "--smoke-test");
     let ui_test = args.iter().any(|a| a == "--ui-test");
     let safe = ui_test || args.iter().any(|a| a == "--safe-mode");
-    let _instance = if smoke_enabled || ui_test {
+    let background = args.iter().any(|a| a == "--background");
+    let instance = if smoke_enabled || ui_test {
         None
     } else {
-        match services::Instance::acquire()? {
+        match services::Instance::acquire(!background || safe)? {
             Some(i) => Some(i),
             None => return Ok(()),
         }
@@ -1344,10 +1345,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let idle = slint::Timer::default();
     {
         let weak = ui.as_weak();
+        let tray = tray.as_weak();
         idle.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(100),
             move || {
+                if instance
+                    .as_ref()
+                    .is_some_and(services::Instance::take_editor_request)
+                    && let Some(tray) = tray.upgrade()
+                {
+                    tray.invoke_open_editor();
+                }
                 if let Some(ui) = weak.upgrade() {
                     ui.invoke_pump();
                 }
@@ -1358,6 +1367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if ui_test {
         ui.set_page(2);
         let weak = ui.as_weak();
+        let test_tray = tray.as_weak();
         #[cfg(debug_assertions)]
         let test_state = state.clone();
         #[cfg(debug_assertions)]
@@ -1367,6 +1377,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Duration::from_millis(250),
             move || {
                 if let Some(ui) = weak.upgrade() {
+                    if background {
+                        assert!(!ui.window().is_visible());
+                        test_tray.upgrade().unwrap().invoke_open_editor();
+                        assert!(ui.window().is_visible());
+                        let frame = ui
+                            .window()
+                            .take_snapshot()
+                            .expect("background editor frame");
+                        let first = &frame.as_bytes()[..4];
+                        assert!(
+                            frame
+                                .as_bytes()
+                                .chunks_exact(4)
+                                .any(|pixel| pixel[3] > 0 && pixel != first)
+                        );
+                        println!("BACKGROUND EDITOR OK: opened and rendered from the tray");
+                    }
                     assert_eq!(
                         ui.get_mouse_button(),
                         2,
@@ -1496,7 +1523,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
-    if !smoke_enabled && (safe || !args.iter().any(|a| a == "--background")) {
+    if !smoke_enabled && (!background || (safe && !ui_test)) {
         ui.show()?;
     }
     let weak = ring.as_weak();

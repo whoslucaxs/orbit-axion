@@ -1109,7 +1109,14 @@ pub fn connect(ui: &Editor, ring: &Ring, tray: &Tray, state: Rc<RefCell<State>>)
         let weak = ui.as_weak();
         tray.on_open_editor(move || {
             if let Some(ui) = weak.upgrade() {
-                let _ = ui.show();
+                if let Err(err) = ui.show() {
+                    eprintln!("Could not open preferences: {err}");
+                    return;
+                }
+                ui.window().set_minimized(false);
+                let _ = ui
+                    .window()
+                    .with_winit_window(|window| window.focus_window());
             }
         });
     }

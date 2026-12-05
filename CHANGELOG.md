@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.14 — abertura após iniciar com o Windows — 2026-12-04
+
+- Abrir pelo atalho encaminha o pedido à instância em segundo plano, que abre e renderiza a janela de preferências.
+- O teste de interface cobre a abertura pela bandeja após iniciar em segundo plano.
+
 ## 0.2.13 — pastas de ações radiais — 2026-12-04
 
 - Pastas abrem ao passar o cursor ou clicar, com a opção de exigir clique.
