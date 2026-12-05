@@ -1385,12 +1385,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .window()
                             .take_snapshot()
                             .expect("background editor frame");
-                        let first = &frame.as_bytes()[..4];
+                        let (pixels, _) = frame.as_bytes().as_chunks::<4>();
                         assert!(
-                            frame
-                                .as_bytes()
-                                .chunks_exact(4)
-                                .any(|pixel| pixel[3] > 0 && pixel != first)
+                            pixels
+                                .iter()
+                                .any(|pixel| pixel[3] > 0 && pixel != &pixels[0])
                         );
                         println!("BACKGROUND EDITOR OK: opened and rendered from the tray");
                     }
