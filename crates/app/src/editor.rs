@@ -221,8 +221,12 @@ fn load_slot(ui: &Editor, s: &mut State) {
                 ui.set_audio_target(*target as i32);
                 ui.set_audio_step(*step);
             }
-            Action::Submenu { menu, click_only } => {
-                ui.set_action_type(9);
+            Action::Submenu { menu, click_only } | Action::Folder { menu, click_only } => {
+                ui.set_action_type(if matches!(slot.action, Action::Folder { .. }) {
+                    12
+                } else {
+                    9
+                });
                 ui.set_submenu_click_only(*click_only);
                 ui.set_submenu_index(
                     s.config
@@ -300,7 +304,8 @@ fn confirmation(text: &str) -> bool {
         == rfd::MessageDialogResult::Yes
 }
 fn save_slot(ui: &Editor, s: &mut State) -> Result<(), String> {
-    let action = match ui.get_action_type() {
+    let kind = ui.get_action_type();
+    let action = match kind {
         0 => {
             s.config.menus[s.menu].slots[s.slot] = None;
             return Ok(());
@@ -361,16 +366,21 @@ fn save_slot(ui: &Editor, s: &mut State) -> Result<(), String> {
                 None
             },
         },
-        9 => Action::Submenu {
-            click_only: ui.get_submenu_click_only(),
-            menu: s
+        9 | 12 => {
+            let menu = s
                 .config
                 .menus
                 .get(ui.get_submenu_index() as usize)
                 .ok_or("Menu ausente")?
                 .id
-                .clone(),
-        },
+                .clone();
+            let click_only = ui.get_submenu_click_only();
+            if kind == 12 {
+                Action::Folder { menu, click_only }
+            } else {
+                Action::Submenu { menu, click_only }
+            }
+        }
         10 => Action::Macro {
             steps: s.steps.clone(),
         },
@@ -596,7 +606,7 @@ pub fn connect(ui: &Editor, ring: &Ring, tray: &Tray, state: Rc<RefCell<State>>)
         let used = s.config.profiles.iter().any(|p| &p.menu == menu)
             || s.config.menus.iter().any(|m| {
                 m.slots.iter().flatten().any(
-                    |slot| matches!(&slot.action,Action::Submenu{menu:target,..}if target==menu),
+                    |slot| matches!(&slot.action,Action::Submenu{menu:target,..} | Action::Folder{menu:target,..} if target==menu),
                 )
             });
         if used {
@@ -662,6 +672,15 @@ pub fn connect(ui: &Editor, ring: &Ring, tray: &Tray, state: Rc<RefCell<State>>)
         import_icon(&u, s, true);
     });
 
+    bind!(on_edit_folder, |u, s, _r| {
+        if let Ok(index) = usize::try_from(u.get_submenu_index())
+            && index < s.config.menus.len()
+        {
+            s.menu = index;
+            s.slot = 0;
+            refresh(&u, s);
+        }
+    });
     bind!(on_new_menu, |u, s, _r| {
         let id = format!("menu-{}", storage::timestamp());
         s.config.menus.push(Menu {
@@ -708,7 +727,8 @@ pub fn connect(ui: &Editor, ring: &Ring, tray: &Tray, state: Rc<RefCell<State>>)
                 mapping.insert(mid.clone(), format!("{id}-{}", mapping.len()));
                 clones.push(menu.clone());
                 for slot in menu.slots.iter().flatten() {
-                    if let Action::Submenu { menu, .. } = &slot.action {
+                    if let Action::Submenu { menu, .. } | Action::Folder { menu, .. } = &slot.action
+                    {
                         stack.push(menu.clone());
                     }
                 }
@@ -717,7 +737,8 @@ pub fn connect(ui: &Editor, ring: &Ring, tray: &Tray, state: Rc<RefCell<State>>)
         for mut m in clones {
             m.id = mapping[&m.id].clone();
             for slot in m.slots.iter_mut().flatten() {
-                if let Action::Submenu { menu, .. } = &mut slot.action {
+                if let Action::Submenu { menu, .. } | Action::Folder { menu, .. } = &mut slot.action
+                {
                     *menu = mapping[menu].clone();
                 }
             }

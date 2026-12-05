@@ -78,7 +78,7 @@ impl Smoke {
             Err(e) => return Some(Err(e.to_string())),
         };
         let origin = native::foreground();
-        let size = (360.0 * monitor_scale(center)).round() as i32;
+        let size = (super::OVERLAY_SIZE * monitor_scale(center)).round() as i32;
         if let Err(e) = ring.show() {
             return Some(Err(e.to_string()));
         }

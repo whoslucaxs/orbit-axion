@@ -13,7 +13,9 @@ mod storage;
 mod supervision;
 mod updater;
 use audio_worker::{AudioKey, AudioWorker, Request};
-use orbit_core::{Gesture, direction, icon_at, icon_center, model::*};
+use orbit_core::{
+    FOLDER_BUTTON_RADIUS, Gesture, direction, folder_centers, icon_at, icon_center, model::*,
+};
 use orbit_windows::{self as native, Hooks, Input, Point, services};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{
@@ -38,6 +40,7 @@ struct Session {
     gesture: Gesture,
     wheel_slot: Option<usize>,
     submenu_hover: Option<(usize, Instant)>,
+    folders: Vec<OpenFolder>,
     center: Point,
     scale: f64,
     held: bool,
@@ -49,6 +52,37 @@ struct Session {
     query: String,
     origin: usize,
 }
+const OVERLAY_SIZE: f64 = 460.0;
+
+struct OpenFolder {
+    source: usize,
+    actions: Vec<Slot>,
+    centers: Vec<(f64, f64)>,
+    opened_at: Option<Point>,
+}
+
+impl Session {
+    fn slot(&self, index: usize) -> Option<&Slot> {
+        if index < self.slots.len() {
+            self.slots[index].as_ref()
+        } else {
+            self.folders.last()?.actions.get(index - self.slots.len())
+        }
+    }
+
+    fn hit(&self, x: f64, y: f64) -> Option<usize> {
+        if let Some(folder) = self.folders.last()
+            && let Some(index) = folder
+                .centers
+                .iter()
+                .position(|&(cx, cy)| (x - cx).hypot(y - cy) <= FOLDER_BUTTON_RADIUS)
+        {
+            return Some(self.slots.len() + index);
+        }
+        icon_at(x, y)
+    }
+}
+
 struct State {
     hwnd: Option<isize>,
     session: Option<Session>,
@@ -212,50 +246,88 @@ fn glyph(name: &str) -> &'static str {
     }
 }
 fn items(slots: &[Option<Slot>; 8], icons: &mut icons::Icons) -> ModelRc<RingItem> {
-    ModelRc::new(VecModel::from(
-        (0..8)
-            .map(|i| {
-                let (x, y) = icon_center(i);
-                let slot = slots[i].as_ref();
-                let name = slot.map_or("", |s| s.icon.as_str());
-                RingItem {
-                    icon_id: name.into(),
-                    x: x as f32,
-                    y: y as f32,
-                    glyph: glyph(name).into(),
-                    family: icon_catalog::find(name)
-                        .map_or("Segoe Fluent Icons", |entry| entry.family.as_str())
-                        .into(),
-                    custom_icon: slot.is_some_and(|s| s.color.is_some()),
-                    custom_background: slot.is_some_and(|s| s.background_color.is_some()),
-                    custom_border: slot.is_some_and(|s| s.border_color.is_some()),
-                    background_color: slot
-                        .and_then(|s| s.background_color.as_deref())
-                        .map(menu_color)
-                        .unwrap_or_default(),
-                    border_color: slot
-                        .and_then(|s| s.border_color.as_deref())
-                        .map(menu_color)
-                        .unwrap_or_default(),
-                    label: slot.map_or("Vazia / Empty", |s| s.name.as_str()).into(),
-                    image: if std::path::Path::new(name).is_absolute() {
-                        icons.get(
-                            name,
-                            slot.map_or_else(IconFilters::default, |s| s.icon_filters),
-                        )
-                    } else {
-                        slint::Image::default()
-                    },
-                    filled: slot.is_some(),
-                    tint: slot
-                        .and_then(|s| s.color.as_deref())
-                        .map(menu_color)
-                        .unwrap_or_default(),
-                }
-            })
-            .collect::<Vec<_>>(),
-    ))
+    ModelRc::new(VecModel::from(main_ring_items(slots, icons)))
 }
+fn main_ring_items(slots: &[Option<Slot>; 8], icons: &mut icons::Icons) -> Vec<RingItem> {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| ring_item(slot.as_ref(), icon_center(index), false, icons))
+        .collect()
+}
+fn ring_item(
+    slot: Option<&Slot>,
+    (x, y): (f64, f64),
+    outer: bool,
+    icons: &mut icons::Icons,
+) -> RingItem {
+    let name = slot.map_or("", |s| s.icon.as_str());
+    RingItem {
+        outer,
+        icon_id: name.into(),
+        x: x as f32,
+        y: y as f32,
+        glyph: glyph(name).into(),
+        family: icon_catalog::find(name)
+            .map_or("Segoe Fluent Icons", |entry| entry.family.as_str())
+            .into(),
+        custom_icon: slot.is_some_and(|s| s.color.is_some()),
+        custom_background: slot.is_some_and(|s| s.background_color.is_some()),
+        custom_border: slot.is_some_and(|s| s.border_color.is_some()),
+        background_color: slot
+            .and_then(|s| s.background_color.as_deref())
+            .map(menu_color)
+            .unwrap_or_default(),
+        border_color: slot
+            .and_then(|s| s.border_color.as_deref())
+            .map(menu_color)
+            .unwrap_or_default(),
+        label: slot.map_or("Vazia / Empty", |s| s.name.as_str()).into(),
+        image: if std::path::Path::new(name).is_absolute() {
+            icons.get(
+                name,
+                slot.map_or_else(IconFilters::default, |s| s.icon_filters),
+            )
+        } else {
+            slint::Image::default()
+        },
+        filled: slot.is_some(),
+        tint: slot
+            .and_then(|s| s.color.as_deref())
+            .map(menu_color)
+            .unwrap_or_default(),
+    }
+}
+
+fn render_ring(session: &Session, ring: &Ring, icons: &mut icons::Icons) {
+    let mut model = main_ring_items(&session.slots, icons);
+    if let Some(folder) = session.folders.last() {
+        model.extend(
+            folder
+                .actions
+                .iter()
+                .zip(&folder.centers)
+                .map(|(slot, &center)| ring_item(Some(slot), center, true, icons)),
+        );
+    }
+    ring.set_items(ModelRc::new(VecModel::from(model)));
+    ring.set_folder_source(
+        session
+            .folders
+            .last()
+            .map_or(-1, |folder| folder.source as i32),
+    );
+    session.hooks.shared.radius.store(
+        ((if session.folders.is_empty() {
+            180.0
+        } else {
+            OVERLAY_SIZE / 2.0
+        }) * session.scale)
+            .round() as i32,
+        Ordering::Relaxed,
+    );
+}
+
 fn audio_key(action: &Action) -> Option<(AudioKey, f32)> {
     if let Action::Volume {
         provider,
@@ -307,6 +379,7 @@ fn refresh_ring(state: &mut State, ring: &Ring) {
         let Some(profile) = state.config.profiles.iter().find(|p| p.id == s.profile) else {
             return;
         };
+        s.folders.clear();
         if s.query.is_empty() {
             s.slots = state
                 .config
@@ -315,7 +388,7 @@ fn refresh_ring(state: &mut State, ring: &Ring) {
             let hits = state.config.search(profile, &s.query);
             s.slots = std::array::from_fn(|i| hits.get(i).cloned());
         }
-        ring.set_items(items(&s.slots, &mut state.icons));
+        render_ring(s, ring, &mut state.icons);
         ring.set_profile_name(profile.name.clone().into());
         ring.set_query(s.query.clone().into());
         ring.set_level("".into());
@@ -326,7 +399,14 @@ fn choose(state: &mut State, ui: &Editor, ring: &Ring, selected: Option<usize>, 
         return;
     };
     let Some(index) = selected else {
-        if s.stack.len() > 1 {
+        if !s.folders.is_empty() {
+            let s = state.session.as_mut().unwrap();
+            s.folders.pop();
+            s.selected = None;
+            s.submenu_hover = None;
+            ring.set_selected(-1);
+            render_ring(s, ring, &mut state.icons);
+        } else if s.stack.len() > 1 {
             let s = state.session.as_mut().unwrap();
             s.stack.pop();
             s.query.clear();
@@ -336,11 +416,52 @@ fn choose(state: &mut State, ui: &Editor, ring: &Ring, selected: Option<usize>, 
         }
         return;
     };
-    let Some(slot) = s.slots[index].clone() else {
+    let Some(slot) = s.slot(index).cloned() else {
         return;
     };
     let origin = s.origin;
     match &slot.action {
+        Action::Folder {
+            click_only: true, ..
+        } if !clicked => {}
+        Action::Folder { menu, .. } => {
+            let actions: Vec<_> = state
+                .config
+                .menu(menu)
+                .into_iter()
+                .flat_map(|menu| menu.slots.iter().flatten().cloned())
+                .collect();
+            let s = state.session.as_mut().unwrap();
+            let (source, anchor) = if index < s.slots.len() {
+                s.folders.clear();
+                (index, icon_center(index))
+            } else {
+                let folder = s.folders.last().unwrap();
+                (folder.source, folder.centers[index - s.slots.len()])
+            };
+            let bounds = native::monitor_bounds(s.center).map(|rect| {
+                [
+                    f64::from(rect.left - s.center.x) / s.scale,
+                    f64::from(rect.top - s.center.y) / s.scale,
+                    f64::from(rect.right - s.center.x) / s.scale,
+                    f64::from(rect.bottom - s.center.y) / s.scale,
+                ]
+            });
+            let centers = folder_centers(anchor, actions.len(), bounds);
+            s.folders.push(OpenFolder {
+                source,
+                actions,
+                centers,
+                opened_at: native::cursor().ok(),
+            });
+            s.submenu_hover = None;
+            s.selected = None;
+            s.wheel_slot = None;
+            s.gesture.reset_remainder();
+            ring.set_selected(-1);
+            ring.set_level("".into());
+            render_ring(s, ring, &mut state.icons);
+        }
         Action::Submenu {
             click_only: true, ..
         } if !clicked => {}
@@ -420,7 +541,8 @@ fn process(state: &mut State, ui: &Editor, ring: &Ring, event: Input) {
                     s.gesture.reset();
                 } else {
                     let (x, y) = point(s, p);
-                    choose(state, ui, ring, icon_at(x, y), true);
+                    let hit = s.hit(x, y);
+                    choose(state, ui, ring, hit, true);
                 }
                 return;
             }
@@ -461,7 +583,9 @@ fn process(state: &mut State, ui: &Editor, ring: &Ring, event: Input) {
                 return;
             }
             let s = state.session.as_mut().unwrap();
-            if let Err(e) = native::show_overlay(hwnd(raw), p, (360.0 * s.scale).round() as i32) {
+            if let Err(e) =
+                native::show_overlay(hwnd(raw), p, (OVERLAY_SIZE * s.scale).round() as i32)
+            {
                 ui.set_status(e.to_string().into());
                 close(state, ring);
                 return;
@@ -529,14 +653,19 @@ fn process(state: &mut State, ui: &Editor, ring: &Ring, event: Input) {
                 && state.config.settings.hold
                 && (at.saturating_duration_since(s.press)
                     >= Duration::from_millis(state.config.settings.hold_ms)
-                    || s.stack.len() > 1)
+                    || s.stack.len() > 1
+                    || !s.folders.is_empty())
             {
                 if s.gesture.release(Some(0)).is_none() {
                     close(state, ring);
                 } else {
                     let selected = if s.query.is_empty() {
                         let (x, y) = point(s, released);
-                        direction(x, y, state.config.settings.gesture_distance())
+                        if s.folders.is_empty() {
+                            direction(x, y, state.config.settings.gesture_distance())
+                        } else {
+                            s.hit(x, y)
+                        }
                     } else {
                         s.selected
                     };
@@ -547,12 +676,13 @@ fn process(state: &mut State, ui: &Editor, ring: &Ring, event: Input) {
         }
         Input::Select(p) => {
             let (x, y) = point(s, p);
-            choose(state, ui, ring, icon_at(x, y), true);
+            let hit = s.hit(x, y);
+            choose(state, ui, ring, hit, true);
         }
         Input::Wheel { point: p, delta } => {
             let (x, y) = point(s, p);
-            if let Some(i) = icon_at(x, y)
-                && let Some(slot) = &s.slots[i]
+            if let Some(i) = s.hit(x, y)
+                && let Some(slot) = s.slot(i)
                 && let Some((key, step)) = audio_key(&slot.action)
             {
                 if s.wheel_slot != Some(i) {
@@ -592,9 +722,25 @@ fn process(state: &mut State, ui: &Editor, ring: &Ring, event: Input) {
             search(state, ring);
         }
         Input::Navigate(delta) => {
-            let count = s.slots.iter().filter(|s| s.is_some()).count().max(1) as i32;
-            s.selected = Some((s.selected.unwrap_or(0) as i32 + delta).rem_euclid(count) as usize);
-            ring.set_selected(s.selected.unwrap() as i32);
+            let count = s.slots.len() + s.folders.last().map_or(0, |folder| folder.actions.len());
+            let first = if count > s.slots.len() {
+                s.slots.len()
+            } else {
+                0
+            };
+            let indices: Vec<_> = (first..count)
+                .filter(|&index| s.slot(index).is_some())
+                .collect();
+            if !indices.is_empty() {
+                let current = s
+                    .selected
+                    .and_then(|index| indices.iter().position(|&i| i == index));
+                let next = current.map_or(if delta < 0 { indices.len() - 1 } else { 0 }, |index| {
+                    (index as i32 + delta).rem_euclid(indices.len() as i32) as usize
+                });
+                s.selected = Some(indices[next]);
+                ring.set_selected(indices[next] as i32);
+            }
         }
         Input::Enter => {
             let selected = s.selected;
@@ -628,6 +774,7 @@ fn arm(state: &mut State, ui: &Editor, ring: &Ring) {
                 gesture: Gesture::default(),
                 wheel_slot: None,
                 submenu_hover: None,
+                folders: Vec::new(),
                 center: Point::default(),
                 scale: 1.0,
                 held: false,
@@ -704,7 +851,7 @@ fn pump(state: &mut State, ui: &Editor, ring: &Ring) {
     if state.icons.poll() {
         editor::preview_slot(ui, state);
         if let Some(s) = &state.session {
-            ring.set_items(items(&s.slots, &mut state.icons));
+            render_ring(s, ring, &mut state.icons);
         }
     }
     while let Ok(reply) = state.writer.replies.try_recv() {
@@ -847,29 +994,40 @@ fn pump(state: &mut State, ui: &Editor, ring: &Ring) {
                 && let Ok(p) = native::cursor()
             {
                 let (x, y) = point(s, p);
-                if icon_at(x, y) != s.wheel_slot {
+                let hit = s.hit(x, y);
+                if hit != s.wheel_slot {
                     s.gesture.reset_remainder();
                     s.wheel_slot = None;
                 }
                 let previous = s.selected;
-                s.selected = if state.config.settings.hold && s.held {
+                s.selected = if s.folders.is_empty() && state.config.settings.hold && s.held {
                     direction(x, y, state.config.settings.gesture_distance())
                 } else {
-                    icon_at(x, y)
+                    hit
                 };
                 ring.set_selected(s.selected.map_or(-1, |i| i as i32));
+                if let Some(folder) = s.folders.last_mut()
+                    && folder.opened_at.is_some_and(|start| {
+                        f64::from(start.x - p.x).hypot(f64::from(start.y - p.y)) >= 8.0 * s.scale
+                    })
+                {
+                    folder.opened_at = None;
+                }
                 let candidate = s.selected.filter(|&i| {
-                    state.config.settings.hold
-                        && s.held
-                        && s.slots[i].as_ref().is_some_and(|slot| {
-                            matches!(
-                                slot.action,
-                                Action::Submenu {
-                                    click_only: false,
-                                    ..
-                                }
-                            )
-                        })
+                    s.slot(i).is_some_and(|slot| match slot.action {
+                        Action::Folder {
+                            click_only: false, ..
+                        } => {
+                            hit == Some(i)
+                                && s.folders.last().is_none_or(|folder| {
+                                    folder.source != i && folder.opened_at.is_none()
+                                })
+                        }
+                        Action::Submenu {
+                            click_only: false, ..
+                        } => state.config.settings.hold && s.held,
+                        _ => false,
+                    })
                 });
                 if let Some(i) = candidate {
                     match s.submenu_hover {
@@ -887,8 +1045,8 @@ fn pump(state: &mut State, ui: &Editor, ring: &Ring) {
                 if previous != s.selected && s.selected.is_some() && state.config.settings.sounds {
                     state.feedback.play(2);
                 }
-                if let Some(i) = icon_at(x, y)
-                    && let Some(slot) = &s.slots[i]
+                if let Some(i) = hit
+                    && let Some(slot) = s.slot(i)
                     && let Some((key, _)) = audio_key(&slot.action)
                 {
                     if s.last_read.elapsed() >= Duration::from_millis(150) {
@@ -909,8 +1067,7 @@ fn pump(state: &mut State, ui: &Editor, ring: &Ring) {
     while let Ok(reply) = state.audio.replies.try_recv() {
         if let Some(s) = state.session.as_ref()
             && let Some(index) = s.selected
-            && s.slots[index]
-                .as_ref()
+            && s.slot(index)
                 .and_then(|s| audio_key(&s.action))
                 .is_some_and(|(key, _)| key == reply.key)
         {

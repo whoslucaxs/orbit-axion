@@ -4,6 +4,7 @@ pub mod model;
 
 pub const RADIUS: f64 = 112.0;
 pub const ICON_RADIUS: f64 = 29.0;
+pub const FOLDER_BUTTON_RADIUS: f64 = 18.0;
 pub const SIZE: f64 = 360.0;
 
 pub fn icon_center(slot: usize) -> (f64, f64) {
@@ -16,6 +17,47 @@ pub fn icon_at(x: f64, y: f64) -> Option<usize> {
         let (cx, cy) = icon_center(slot);
         (x - cx).hypot(y - cy) <= ICON_RADIUS
     })
+}
+
+pub fn folder_centers(
+    (x, y): (f64, f64),
+    count: usize,
+    bounds: Option<[f64; 4]>,
+) -> Vec<(f64, f64)> {
+    let heading = y.atan2(x);
+    let arc = |offset: f64, spacing: f64| {
+        (0..count).map(move |i| {
+            let angle = heading + offset + (i as f64 - (count - 1) as f64 / 2.0) * spacing;
+            (200.0 * angle.cos(), 200.0 * angle.sin())
+        })
+    };
+    let mut best = (0.0, 0.21);
+    if let Some([left, top, right, bottom]) = bounds {
+        let mut best_overflow = f64::INFINITY;
+        // Keep the wider spacing unless the arc needs to fit in a tight corner.
+        let offsets = (0..=36).flat_map(|step| [step as f64, -(step as f64)]);
+        for (spacing, offset) in [0.21, 0.185]
+            .into_iter()
+            .flat_map(|spacing| offsets.clone().map(move |step| (spacing, step * PI / 36.0)))
+        {
+            let overflow: f64 = arc(offset, spacing)
+                .map(|(x, y)| {
+                    (left + FOLDER_BUTTON_RADIUS - x).max(0.0)
+                        + (top + FOLDER_BUTTON_RADIUS - y).max(0.0)
+                        + (x + FOLDER_BUTTON_RADIUS - right).max(0.0)
+                        + (y + FOLDER_BUTTON_RADIUS - bottom).max(0.0)
+                })
+                .sum();
+            if overflow < best_overflow {
+                best_overflow = overflow;
+                best = (offset, spacing);
+            }
+            if overflow == 0.0 {
+                break;
+            }
+        }
+    }
+    arc(best.0, best.1).collect()
 }
 
 pub fn direction(x: f64, y: f64, min_distance: f64) -> Option<usize> {
@@ -60,6 +102,34 @@ impl Gesture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_follow_each_button_and_turn_inward_at_the_monitor_edge() {
+        assert!(folder_centers(icon_center(0), 0, None).is_empty());
+        for index in 0..8 {
+            let anchor = icon_center(index);
+            let centers = folder_centers(anchor, 8, None);
+            let (x, y) = folder_centers(anchor, 1, None)[0];
+            assert!((x - anchor.0 * 200.0 / RADIUS).abs() < 0.001);
+            assert!((y - anchor.1 * 200.0 / RADIUS).abs() < 0.001);
+            assert!(centers.windows(2).all(|pair| {
+                (pair[0].0 - pair[1].0).hypot(pair[0].1 - pair[1].1)
+                    >= 2.0 * FOLDER_BUTTON_RADIUS + 5.0
+            }));
+        }
+        let centers = folder_centers(icon_center(2), 4, Some([-800.0, -300.0, 15.0, 300.0]));
+        assert!(
+            centers
+                .iter()
+                .all(|&(x, _)| x + FOLDER_BUTTON_RADIUS <= 15.0)
+        );
+        let centers = folder_centers(icon_center(7), 8, Some([0.0, 0.0, 800.0, 600.0]));
+        assert!(
+            centers
+                .iter()
+                .all(|&(x, y)| x >= FOLDER_BUTTON_RADIUS && y >= FOLDER_BUTTON_RADIUS)
+        );
+    }
 
     #[test]
     fn eight_directions_and_actual_icon_hit_regions() {

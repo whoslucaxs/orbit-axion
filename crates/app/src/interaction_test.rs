@@ -29,6 +29,7 @@ pub fn run(ui: slint::Weak<Editor>, ring: slint::Weak<Ring>, state: Rc<RefCell<S
             gesture: Gesture::default(),
             wheel_slot: None,
             submenu_hover: None,
+            folders: Vec::new(),
             center,
             scale: 1.0,
             held: false,

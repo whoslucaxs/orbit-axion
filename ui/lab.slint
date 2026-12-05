@@ -86,12 +86,13 @@ export global BrandIcons {
         return @image-url("");
     }
 }
-export struct RingItem { icon-id: string, x: float, y: float, glyph: string, family: string, label: string, image: image, filled: bool, tint: color, custom-icon: bool, custom-background: bool, custom-border: bool, background-color: color, border-color: color }
+export struct RingItem { outer: bool, icon-id: string, x: float, y: float, glyph: string, family: string, label: string, image: image, filled: bool, tint: color, custom-icon: bool, custom-background: bool, custom-border: bool, background-color: color, border-color: color }
 export struct IconChoice { image: image, id: string, label: string, glyph: string, family: string }
 component Face inherits Rectangle {
     in property<float> zoom: 1;
     in property <[RingItem]> items;
     in property <int> selected: -1;
+    in property <int> folder-source: -1;
     in property <bool> interactive: false;
     in property <string> center-title: "ORBIT AXION";
     in property <string> center-text: "";
@@ -111,17 +112,18 @@ component Face inherits Rectangle {
     }
     for item[i] in root.items: Rectangle {
         property <image> resolved-icon: item.image.width > 0 ? item.image : BrandIcons.image-for-id(item.icon-id);
-        x: parent.width / 2 + item.x * 1px * root.zoom - 29px * root.zoom; y: parent.height / 2 + item.y * 1px * root.zoom - 29px * root.zoom;
-        width: 58px * root.zoom; height: 58px * root.zoom; border-radius: 29px * root.zoom; border-width: 1px;
-        border-color: root.selected == i && !root.interactive ? MenuInk.selection-border : item.custom-border ? item.border-color : MenuInk.border;
-        background: root.selected == i && !root.interactive ? MenuInk.selection-background : item.custom-background ? item.background-color : @linear-gradient(120deg, MenuInk.surface.brighter(12%), MenuInk.surface);
+        property <length> diameter: (item.outer ? 36px : 58px) * root.zoom;
+        x: parent.width / 2 + item.x * 1px * root.zoom - self.width / 2; y: parent.height / 2 + item.y * 1px * root.zoom - self.height / 2;
+        width: diameter; height: diameter; border-radius: diameter / 2; border-width: 1px;
+        border-color: (root.selected == i || root.folder-source == i) && !root.interactive ? MenuInk.selection-border : item.custom-border ? item.border-color : MenuInk.border;
+        background: (root.selected == i || root.folder-source == i) && !root.interactive ? MenuInk.selection-background : item.custom-background ? item.background-color : @linear-gradient(120deg, MenuInk.surface.brighter(12%), MenuInk.surface);
         animate background { duration: 100ms; }
         if MenuInk.liquid-glass: Rectangle {
-            border-radius: 29px * root.zoom; border-width: 1px; border-color: MenuInk.glass-highlight.with-alpha(MenuInk.glass-highlight.alpha / 255.0 * MenuInk.glass-strength * 0.4);
+            border-radius: parent.width / 2; border-width: 1px; border-color: MenuInk.glass-highlight.with-alpha(MenuInk.glass-highlight.alpha / 255.0 * MenuInk.glass-strength * 0.4);
             background: @linear-gradient(130deg, MenuInk.glass-highlight.with-alpha(MenuInk.glass-highlight.alpha / 255.0 * MenuInk.glass-strength * 0.24), transparent, MenuInk.glass-highlight.with-alpha(MenuInk.glass-highlight.alpha / 255.0 * MenuInk.glass-strength * 0.04));
         }
-        Text { visible: parent.resolved-icon.width == 0; text: item.glyph; color: root.selected == i && !root.interactive ? MenuInk.selection-icon : item.filled ? (item.custom-icon ? item.tint : MenuInk.icons) : MenuInk.muted.with-alpha(MenuInk.muted.alpha / 255.0 * 0.5); font-family: item.family; font-size: 23px * root.zoom; horizontal-alignment: center; vertical-alignment: center; }
-        Image { visible: parent.resolved-icon.width > 0; source: parent.resolved-icon; x: 16px * root.zoom; y: 16px * root.zoom; width: 26px * root.zoom; height: 26px * root.zoom; image-fit: contain; colorize: item.custom-icon ? item.tint : transparent; opacity: item.custom-icon && item.tint.alpha == 0 ? 0 : 1; }
+        Text { visible: parent.resolved-icon.width == 0; text: item.glyph; color: (root.selected == i || root.folder-source == i) && !root.interactive ? MenuInk.selection-icon : item.filled ? (item.custom-icon ? item.tint : MenuInk.icons) : MenuInk.muted.with-alpha(MenuInk.muted.alpha / 255.0 * 0.5); font-family: item.family; font-size: (item.outer ? 19px : 23px) * root.zoom; horizontal-alignment: center; vertical-alignment: center; }
+        Image { visible: parent.resolved-icon.width > 0; source: parent.resolved-icon; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 26px * root.zoom; height: 26px * root.zoom; image-fit: contain; colorize: item.custom-icon ? item.tint : transparent; opacity: item.custom-icon && item.tint.alpha == 0 ? 0 : 1; }
         if root.interactive && root.selected == i: Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 32px * root.zoom; border-width: 1px; border-color: MenuInk.selection-border; background: transparent; }
         area := TouchArea { enabled: root.interactive;
             clicked => { root.pick(i); }
@@ -141,12 +143,13 @@ export component Ring inherits Window {
     in property<float> zoom: 1;
     in property <[RingItem]> items;
     icon: AppBrand.icon;
-    title: "Orbit Axion · Ring"; width: 360px * root.zoom; height: 360px * root.zoom; no-frame: true; background: transparent;
+    title: "Orbit Axion · Ring"; width: 460px * root.zoom; height: 460px * root.zoom; no-frame: true; background: transparent;
     in property <int> selected: -1;
+    in property <int> folder-source: -1;
     in property <string> level;
     in property <string> query;
     in property <string> profile-name;
-    Face { zoom: root.zoom; items: root.items; selected: root.selected;
+    Face { zoom: root.zoom; items: root.items; selected: root.selected; folder-source: root.folder-source;
         center-title: root.query != "" ? "BUSCA / SEARCH" : root.profile-name;
         center-text: root.query != "" ? root.query : root.selected >= 0 ? root.items[root.selected].label + (root.level != "" ? "\n" + root.level : "") : "Orbit Axion";
     }
@@ -329,6 +332,7 @@ export component Editor inherits Window {
     callback delete-profile;
     callback save-profile;
     callback browse-executable;
+    callback edit-folder();
     callback new-menu;
     callback save-settings;
     callback learn-button;
@@ -392,7 +396,7 @@ export component Editor inherits Window {
                     ScrollView { VerticalBox { padding: 18px; spacing: 10px;
                         Caption { text: (root.en ? "POSITION " : "POSIÇÃO ") + (root.slot-index + 1); color: Ink.accent; }
                         LineEdit { text <=> root.slot-name; placeholder-text: root.en ? "Action name" : "Nome da ação"; edited=>{root.preview-slot();} }
-                        ComboBox { model: root.en ? ["Empty", "Open app / command", "Website / file / folder", "Keyboard shortcut", "Insert text", "Media", "Window", "System", "Volume", "Submenu", "Macro", "Settings"] : ["Vazia", "Aplicativo / comando", "Site / arquivo / pasta", "Atalho de teclado", "Inserir texto", "Mídia", "Janela", "Sistema", "Volume", "Submenu", "Macro", "Configurações"]; current-index: root.action-type; selected(value) => { root.action-type = self.current-index; } }
+                        ComboBox { model: root.en ? ["Empty", "Open app / command", "Website / file / folder", "Keyboard shortcut", "Insert text", "Media", "Window", "System", "Volume", "Submenu", "Macro", "Settings", "Action folder"] : ["Vazia", "Aplicativo / comando", "Site / arquivo / pasta", "Atalho de teclado", "Inserir texto", "Mídia", "Janela", "Sistema", "Volume", "Submenu", "Macro", "Configurações", "Pasta de ações"]; current-index: root.action-type; selected(value) => { root.action-type = self.current-index; } }
                         if root.action-type == 1 || root.action-type == 2: VerticalBox { padding: 0px; spacing: 7px;
                             LineEdit { text <=> root.target; edited(value) => { root.auto-target-icon(); } placeholder-text: root.en ? "Path or URL" : "Caminho ou URL"; }
                             Pill { text: root.en ? "Browse…" : "Selecionar…"; clicked => { root.browse-target(); } }
@@ -413,10 +417,12 @@ export component Editor inherits Window {
                             Slider { value <=> root.audio-step; minimum: 0.5; maximum: 10; }
                             Caption { text: root.audio-step + (root.audio-provider == 0 ? "% / notch" : " dB / notch"); }
                         }
-                        if root.action-type == 9: VerticalBox { padding: 0px; spacing: 8px;
+                        if root.action-type == 9 || root.action-type == 12: VerticalBox { padding: 0px; spacing: 8px;
                             ComboBox { model: root.menus; current-index: root.submenu-index; selected(value) => { root.submenu-index = self.current-index; } }
                             CheckBox { text: root.en ? "Open only on click" : "Abrir somente ao clicar"; checked <=> root.submenu-click-only; }
-                            Caption { text: root.en ? "Click or press Enter to open. When disabled, holding over the button also opens it." : "Clique ou pressione Enter para abrir. Desmarcado, segurar sobre o botão também abre."; wrap: word-wrap; }
+                            if root.action-type == 12: Pill { text: root.en ? "Edit folder actions" : "Editar ações da pasta"; clicked => { root.edit-folder(); } }
+                            if root.action-type == 12: Caption { text: root.en ? "Add or remove actions in the linked menu. Hover opens the folder unless click-only is enabled." : "Adicione ou remova ações no menu vinculado. Passe o mouse para abrir a pasta, exceto no modo somente clique."; wrap: word-wrap; }
+                            if root.action-type == 9: Caption { text: root.en ? "Click or press Enter to open. When disabled, holding over the button also opens it." : "Clique ou pressione Enter para abrir. Desmarcado, segurar sobre o botão também abre."; wrap: word-wrap; }
                         }
                         if root.action-type == 10: VerticalBox { padding: 0px; spacing: 8px;
                             ComboBox { model: root.macro-steps; current-index: root.macro-index; selected(value) => { root.macro-index = self.current-index; } }

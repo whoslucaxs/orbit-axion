@@ -275,6 +275,11 @@ pub enum Action {
         #[serde(default)]
         click_only: bool,
     },
+    Folder {
+        menu: String,
+        #[serde(default)]
+        click_only: bool,
+    },
     Macro {
         steps: Vec<MacroStep>,
     },
@@ -445,7 +450,10 @@ fn action_valid(action: &Action, depth: usize) -> Result<(), String> {
                 if s.delay_ms > 600_000 {
                     return Err("Atraso maior que 10 minutos".into());
                 }
-                if matches!(s.action, Action::Submenu { .. } | Action::Settings) {
+                if matches!(
+                    s.action,
+                    Action::Submenu { .. } | Action::Folder { .. } | Action::Settings
+                ) {
                     return Err("Submenu/configurações não são etapas de macro".into());
                 }
                 action_valid(&s.action, depth + 1)?;
@@ -552,7 +560,8 @@ impl Config {
                 path.insert(id);
                 stack.push((id, true));
                 for slot in menu.slots.iter().flatten() {
-                    if let Action::Submenu { menu, .. } = &slot.action {
+                    if let Action::Submenu { menu, .. } | Action::Folder { menu, .. } = &slot.action
+                    {
                         stack.push((menu, false));
                     }
                 }
@@ -607,7 +616,7 @@ impl Config {
                 continue;
             }
             for s in self.effective_slots(profile, &id).into_iter().flatten() {
-                if let Action::Submenu { menu, .. } = &s.action {
+                if let Action::Submenu { menu, .. } | Action::Folder { menu, .. } = &s.action {
                     stack.push(menu.clone());
                 } else if let Some(score) = fuzzy(&s.name, query) {
                     hits.push((score, s));
